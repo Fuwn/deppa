@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type applicationPhase int
@@ -50,6 +51,15 @@ var (
 	dimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	sizeStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
 	typeStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("178"))
+)
+
+const (
+	cursorColumnWidth   = 2
+	checkboxColumnWidth = 3
+	sizeColumnWidth     = 9
+	typeColumnWidth     = 14
+	rowGapWidth         = 3
+	rowPrefixWidth      = cursorColumnWidth + checkboxColumnWidth + sizeColumnWidth + typeColumnWidth + rowGapWidth
 )
 
 func initialModel(rootPath string) applicationModel {
@@ -272,12 +282,18 @@ func (model applicationModel) viewBrowsing() string {
 			checkbox = accentStyle.Render("[x]")
 		}
 
-		formattedSize := sizeStyle.Render(fmt.Sprintf("%9s", formatBytes(dependency.SizeBytes)))
-		formattedType := typeStyle.Render(fmt.Sprintf("%-14s", dependency.DirectoryType))
+		formattedSize := sizeStyle.Render(fmt.Sprintf("%*s", sizeColumnWidth, formatBytes(dependency.SizeBytes)))
+		formattedType := typeStyle.Render(fmt.Sprintf("%-*s", typeColumnWidth, dependency.DirectoryType))
+
+		displayPath := dependency.RelativePath
+
+		if availableWidth := model.terminalWidth - rowPrefixWidth; model.terminalWidth > 0 && availableWidth > 0 {
+			displayPath = ansi.Truncate(displayPath, availableWidth, "…")
+		}
 
 		builder.WriteString(fmt.Sprintf(
 			"%s%s %s %s %s\n",
-			cursor, checkbox, formattedSize, formattedType, dimStyle.Render(dependency.RelativePath),
+			cursor, checkbox, formattedSize, formattedType, dimStyle.Render(displayPath),
 		))
 	}
 
