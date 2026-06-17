@@ -323,9 +323,12 @@ func formatBytes(bytes int64) string {
 		kilobyte = 1024
 		megabyte = 1024 * kilobyte
 		gigabyte = 1024 * megabyte
+		terabyte = 1024 * gigabyte
 	)
 
 	switch {
+	case bytes >= terabyte:
+		return fmt.Sprintf("%.1f TB", float64(bytes)/float64(terabyte))
 	case bytes >= gigabyte:
 		return fmt.Sprintf("%.1f GB", float64(bytes)/float64(gigabyte))
 	case bytes >= megabyte:
