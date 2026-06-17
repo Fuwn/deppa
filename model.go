@@ -27,6 +27,7 @@ type scanCompleteMessage struct {
 type deletionCompleteMessage struct {
 	freedBytes   int64
 	deletedCount int
+	failures     []deletionFailure
 }
 
 type applicationModel struct {
@@ -40,6 +41,7 @@ type applicationModel struct {
 	terminalHeight int
 	freedBytes     int64
 	deletedCount   int
+	failures       []deletionFailure
 	scanError      error
 }
 
@@ -77,9 +79,9 @@ func startScan(rootPath string) tea.Cmd {
 
 func startDeletion(dependencies []DependencyDirectory, selected map[int]bool) tea.Cmd {
 	return func() tea.Msg {
-		freedBytes, deletedCount := deleteDependencies(dependencies, selected)
+		freedBytes, deletedCount, failures := deleteDependencies(dependencies, selected)
 
-		return deletionCompleteMessage{freedBytes: freedBytes, deletedCount: deletedCount}
+		return deletionCompleteMessage{freedBytes: freedBytes, deletedCount: deletedCount, failures: failures}
 	}
 }
 
@@ -123,6 +125,7 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case deletionCompleteMessage:
 		model.freedBytes = typedMessage.freedBytes
 		model.deletedCount = typedMessage.deletedCount
+		model.failures = typedMessage.failures
 		model.phase = phaseDone
 
 		return model, tea.Quit
@@ -312,10 +315,13 @@ func (model applicationModel) viewDone() string {
 		return "\n  no dependency directories found\n"
 	}
 
-	return fmt.Sprintf(
-		"\n  deleted %d directories, freed %s\n",
-		model.deletedCount, formatBytes(model.freedBytes),
-	)
+	summary := fmt.Sprintf("deleted %d directories, freed %s", model.deletedCount, formatBytes(model.freedBytes))
+
+	if len(model.failures) > 0 {
+		summary += fmt.Sprintf(" (%d failed)", len(model.failures))
+	}
+
+	return fmt.Sprintf("\n  %s\n", summary)
 }
 
 func formatBytes(bytes int64) string {

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -132,21 +134,55 @@ func calculateDirectorySize(directoryPath string) int64 {
 	return totalSize
 }
 
-func deleteDependencies(dependencies []DependencyDirectory, selected map[int]bool) (int64, int) {
+type deletionFailure struct {
+	Path  string
+	Error error
+}
+
+func deleteDependencies(dependencies []DependencyDirectory, selected map[int]bool) (int64, int, []deletionFailure) {
 	var freedBytes int64
 	var deletedCount int
+	var failures []deletionFailure
+
+	currentDirectory, _ := os.Getwd()
 
 	for dependencyIndex, dependency := range dependencies {
 		if !selected[dependencyIndex] {
 			continue
 		}
 
-		if removeError := os.RemoveAll(dependency.Path); removeError == nil {
-			freedBytes += dependency.SizeBytes
+		if currentDirectory != "" && pathContains(dependency.Path, currentDirectory) {
+			failures = append(failures, deletionFailure{
+				Path:  dependency.Path,
+				Error: errors.New("refused: contains the current working directory"),
+			})
 
-			deletedCount++
+			continue
 		}
+
+		removeError := os.RemoveAll(dependency.Path)
+
+		if removeError != nil {
+			failures = append(failures, deletionFailure{Path: dependency.Path, Error: removeError})
+
+			continue
+		}
+
+		freedBytes += dependency.SizeBytes
+
+		deletedCount++
 	}
 
-	return freedBytes, deletedCount
+	return freedBytes, deletedCount, failures
+}
+
+func pathContains(outerPath, innerPath string) bool {
+	relativePath, relativeError := filepath.Rel(outerPath, innerPath)
+
+	if relativeError != nil {
+		return false
+	}
+
+	return relativePath == "." ||
+		(relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator)))
 }

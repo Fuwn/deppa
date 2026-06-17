@@ -34,6 +34,14 @@ func main() {
 		if model.deletedCount > 0 {
 			fmt.Printf("deleted %d directories, freed %s\n", model.deletedCount, formatBytes(model.freedBytes))
 		}
+
+		for _, failure := range model.failures {
+			fmt.Fprintf(os.Stderr, "failed to delete %s: %s\n", failure.Path, failure.Error)
+		}
+
+		if len(model.failures) > 0 {
+			os.Exit(1)
+		}
 	}
 }
 
