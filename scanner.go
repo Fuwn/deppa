@@ -101,6 +101,8 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 func calculateDirectorySize(directoryPath string) int64 {
 	var totalSize int64
 
+	seenInodes := make(map[[2]uint64]bool)
+
 	_ = filepath.WalkDir(directoryPath, func(_ string, entry fs.DirEntry, walkError error) error {
 		if walkError != nil || entry.IsDir() {
 			return nil
@@ -108,9 +110,21 @@ func calculateDirectorySize(directoryPath string) int64 {
 
 		fileInformation, informationError := entry.Info()
 
-		if informationError == nil {
-			totalSize += fileInformation.Size()
+		if informationError != nil {
+			return nil
 		}
+
+		if deviceID, inodeNumber, isHardLinked := fileIdentity(fileInformation); isHardLinked {
+			inodeKey := [2]uint64{deviceID, inodeNumber}
+
+			if seenInodes[inodeKey] {
+				return nil
+			}
+
+			seenInodes[inodeKey] = true
+		}
+
+		totalSize += fileInformation.Size()
 
 		return nil
 	})
