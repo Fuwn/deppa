@@ -40,7 +40,8 @@ task install
 | `j/k` | Navigate down/up |
 | `space` | Toggle selection |
 | `a` | Toggle all |
-| `enter` | Delete selected |
+| `enter` | Delete selected (asks to confirm) |
+| `y` | Confirm deletion at the prompt |
 | `q` | Quit |
 
 ## Detected Directories

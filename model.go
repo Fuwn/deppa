@@ -14,6 +14,7 @@ type applicationPhase int
 const (
 	phaseScanning applicationPhase = iota
 	phaseBrowsing
+	phaseConfirm
 	phaseDeleting
 	phaseDone
 )
@@ -135,6 +136,10 @@ func (model applicationModel) handleKeyPress(keyMessage tea.KeyMsg) (tea.Model, 
 		return model, tea.Quit
 	}
 
+	if model.phase == phaseConfirm {
+		return model.handleConfirmKey(keyMessage)
+	}
+
 	if model.phase != phaseBrowsing {
 		return model, nil
 	}
@@ -179,10 +184,22 @@ func (model applicationModel) handleKeyPress(keyMessage tea.KeyMsg) (tea.Model, 
 			return model, nil
 		}
 
+		model.phase = phaseConfirm
+
+		return model, nil
+	}
+
+	return model, nil
+}
+
+func (model applicationModel) handleConfirmKey(keyMessage tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if keyMessage.String() == "y" || keyMessage.String() == "Y" {
 		model.phase = phaseDeleting
 
 		return model, startDeletion(model.dependencies, model.selected)
 	}
+
+	model.phase = phaseBrowsing
 
 	return model, nil
 }
@@ -205,6 +222,8 @@ func (model applicationModel) View() string {
 		return fmt.Sprintf("\n  %s scanning %s\n", model.loadingSpinner.View(), model.rootPath)
 	case phaseBrowsing:
 		return model.viewBrowsing()
+	case phaseConfirm:
+		return model.viewConfirm()
 	case phaseDeleting:
 		return fmt.Sprintf("\n  %s deleting selected directories\n", model.loadingSpinner.View())
 	case phaseDone:
@@ -265,6 +284,23 @@ func (model applicationModel) viewBrowsing() string {
 	)))
 
 	return builder.String()
+}
+
+func (model applicationModel) viewConfirm() string {
+	directoryNoun := "directories"
+
+	if len(model.selected) == 1 {
+		directoryNoun = "directory"
+	}
+
+	return fmt.Sprintf(
+		"\n  %s %d %s (%s)?\n\n  %s\n",
+		accentStyle.Bold(true).Render("delete"),
+		len(model.selected),
+		directoryNoun,
+		accentStyle.Render(formatBytes(model.selectedSize())),
+		dimStyle.Render("y confirm • any other key cancel"),
+	)
 }
 
 func (model applicationModel) viewDone() string {
