@@ -42,6 +42,10 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 
 	walkError := filepath.WalkDir(rootPath, func(currentPath string, entry fs.DirEntry, accessError error) error {
 		if accessError != nil {
+			if currentPath == rootPath {
+				return accessError
+			}
+
 			return filepath.SkipDir
 		}
 
