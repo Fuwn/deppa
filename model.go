@@ -2,12 +2,12 @@ package main
 
 import (
 	"fmt"
-	"sort"
-	"strings"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"sort"
+	"strings"
 )
 
 type applicationPhase int
@@ -25,25 +25,18 @@ type scanCompleteMessage struct {
 	scanError    error
 }
 
-type deletionCompleteMessage struct {
-	freedBytes   int64
-	deletedCount int
-	failures     []deletionFailure
-}
-
 type applicationModel struct {
-	phase          applicationPhase
-	rootPath       string
-	dependencies   []DependencyDirectory
-	selected       map[int]bool
-	cursorPosition int
-	loadingSpinner spinner.Model
-	terminalWidth  int
-	terminalHeight int
-	freedBytes     int64
-	deletedCount   int
-	failures       []deletionFailure
-	scanError      error
+	phase            applicationPhase
+	rootPath         string
+	workingDirectory string
+	dependencies     []DependencyDirectory
+	selected         map[int]struct{}
+	cursorPosition   int
+	loadingSpinner   spinner.Model
+	terminalWidth    int
+	terminalHeight   int
+	deletion         deletionResult
+	scanError        error
 }
 
 var (
@@ -62,16 +55,18 @@ const (
 	rowPrefixWidth      = cursorColumnWidth + checkboxColumnWidth + sizeColumnWidth + typeColumnWidth + rowGapWidth
 )
 
-func initialModel(rootPath string) applicationModel {
+func initialModel(rootPath, workingDirectory string) applicationModel {
 	loadingSpinner := spinner.New()
+
 	loadingSpinner.Spinner = spinner.Dot
 	loadingSpinner.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
 
 	return applicationModel{
-		phase:          phaseScanning,
-		rootPath:       rootPath,
-		selected:       make(map[int]bool),
-		loadingSpinner: loadingSpinner,
+		phase:            phaseScanning,
+		rootPath:         rootPath,
+		workingDirectory: workingDirectory,
+		selected:         make(map[int]struct{}),
+		loadingSpinner:   loadingSpinner,
 	}
 }
 
@@ -87,11 +82,9 @@ func startScan(rootPath string) tea.Cmd {
 	}
 }
 
-func startDeletion(dependencies []DependencyDirectory, selected map[int]bool) tea.Cmd {
+func startDeletion(dependencies []DependencyDirectory, workingDirectory string) tea.Cmd {
 	return func() tea.Msg {
-		freedBytes, deletedCount, failures := deleteDependencies(dependencies, selected)
-
-		return deletionCompleteMessage{freedBytes: freedBytes, deletedCount: deletedCount, failures: failures}
+		return deleteDependencies(dependencies, workingDirectory)
 	}
 }
 
@@ -102,8 +95,6 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		model.terminalWidth = typedMessage.Width
 		model.terminalHeight = typedMessage.Height
-
-		return model, nil
 	case spinner.TickMsg:
 		var spinnerCommand tea.Cmd
 
@@ -111,31 +102,22 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 		return model, spinnerCommand
 	case scanCompleteMessage:
-		if typedMessage.scanError != nil {
-			model.scanError = typedMessage.scanError
-			model.phase = phaseDone
-
-			return model, tea.Quit
-		}
-
 		sort.Slice(typedMessage.dependencies, func(firstIndex, secondIndex int) bool {
 			return typedMessage.dependencies[firstIndex].SizeBytes > typedMessage.dependencies[secondIndex].SizeBytes
 		})
 
 		model.dependencies = typedMessage.dependencies
-		model.phase = phaseBrowsing
+		model.scanError = typedMessage.scanError
 
-		if len(model.dependencies) == 0 {
+		if model.scanError != nil || len(model.dependencies) == 0 {
 			model.phase = phaseDone
 
 			return model, tea.Quit
 		}
 
-		return model, nil
-	case deletionCompleteMessage:
-		model.freedBytes = typedMessage.freedBytes
-		model.deletedCount = typedMessage.deletedCount
-		model.failures = typedMessage.failures
+		model.phase = phaseBrowsing
+	case deletionResult:
+		model.deletion = typedMessage
 		model.phase = phaseDone
 
 		return model, tea.Quit
@@ -145,66 +127,47 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (model applicationModel) handleKeyPress(keyMessage tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
 	// Quitting now would kill the deletion partway through and lose its report, so wait for it to finish.
-	if model.phase == phaseDeleting {
+	case model.phase == phaseDeleting:
 		return model, nil
-	}
-
-	if keyMessage.String() == "ctrl+c" {
+	case keyMessage.String() == "ctrl+c":
 		return model, tea.Quit
-	}
-
-	if model.phase == phaseConfirm {
+	case model.phase == phaseConfirm:
 		return model.handleConfirmKey(keyMessage)
+	case model.phase == phaseBrowsing:
+		return model.handleBrowseKey(keyMessage)
 	}
 
-	if model.phase != phaseBrowsing {
-		return model, nil
-	}
+	return model, nil
+}
 
+func (model applicationModel) handleBrowseKey(keyMessage tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch keyMessage.String() {
 	case "q":
 		return model, tea.Quit
 	case "up", "k":
-		if model.cursorPosition > 0 {
-			model.cursorPosition--
-		}
+		model.cursorPosition = max(model.cursorPosition-1, 0)
 	case "down", "j":
-		if model.cursorPosition < len(model.dependencies)-1 {
-			model.cursorPosition++
-		}
+		model.cursorPosition = min(model.cursorPosition+1, len(model.dependencies)-1)
 	case " ":
-		if model.selected[model.cursorPosition] {
+		if model.isSelected(model.cursorPosition) {
 			delete(model.selected, model.cursorPosition)
 		} else {
-			model.selected[model.cursorPosition] = true
+			model.selected[model.cursorPosition] = struct{}{}
 		}
 	case "a":
-		allCurrentlySelected := true
-
-		for dependencyIndex := range model.dependencies {
-			if !model.selected[dependencyIndex] {
-				allCurrentlySelected = false
-
-				break
-			}
-		}
-
-		if allCurrentlySelected {
-			model.selected = make(map[int]bool)
+		if len(model.selected) == len(model.dependencies) {
+			model.selected = make(map[int]struct{})
 		} else {
 			for dependencyIndex := range model.dependencies {
-				model.selected[dependencyIndex] = true
+				model.selected[dependencyIndex] = struct{}{}
 			}
 		}
 	case "enter":
-		if len(model.selected) == 0 {
-			return model, nil
+		if len(model.selected) > 0 {
+			model.phase = phaseConfirm
 		}
-
-		model.phase = phaseConfirm
-
-		return model, nil
 	}
 
 	return model, nil
@@ -214,7 +177,7 @@ func (model applicationModel) handleConfirmKey(keyMessage tea.KeyMsg) (tea.Model
 	if keyMessage.String() == "y" || keyMessage.String() == "Y" {
 		model.phase = phaseDeleting
 
-		return model, startDeletion(model.dependencies, model.selected)
+		return model, startDeletion(model.selectedDependencies(), model.workingDirectory)
 	}
 
 	model.phase = phaseBrowsing
@@ -222,13 +185,29 @@ func (model applicationModel) handleConfirmKey(keyMessage tea.KeyMsg) (tea.Model
 	return model, nil
 }
 
+func (model applicationModel) isSelected(dependencyIndex int) bool {
+	_, isSelected := model.selected[dependencyIndex]
+
+	return isSelected
+}
+
+func (model applicationModel) selectedDependencies() []DependencyDirectory {
+	var selectedDependencies []DependencyDirectory
+
+	for dependencyIndex, dependency := range model.dependencies {
+		if model.isSelected(dependencyIndex) {
+			selectedDependencies = append(selectedDependencies, dependency)
+		}
+	}
+
+	return selectedDependencies
+}
+
 func (model applicationModel) selectedSize() int64 {
 	var totalSize int64
 
-	for dependencyIndex, isSelected := range model.selected {
-		if isSelected {
-			totalSize += model.dependencies[dependencyIndex].SizeBytes
-		}
+	for dependencyIndex := range model.selected {
+		totalSize += model.dependencies[dependencyIndex].SizeBytes
 	}
 
 	return totalSize
@@ -282,13 +261,12 @@ func (model applicationModel) viewBrowsing() string {
 
 		checkbox := dimStyle.Render("[ ]")
 
-		if model.selected[displayIndex] {
+		if model.isSelected(displayIndex) {
 			checkbox = accentStyle.Render("[x]")
 		}
 
 		formattedSize := sizeStyle.Render(fmt.Sprintf("%*s", sizeColumnWidth, formatBytes(dependency.SizeBytes)))
 		formattedType := typeStyle.Render(fmt.Sprintf("%-*s", typeColumnWidth, dependency.DirectoryType))
-
 		displayPath := dependency.RelativePath
 
 		if availableWidth := model.terminalWidth - rowPrefixWidth; model.terminalWidth > 0 && availableWidth > 0 {

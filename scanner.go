@@ -31,6 +31,7 @@ var ignoredDirectories = map[string]bool{
 	".hg":  true,
 	".svn": true,
 }
+var errContainsWorkingDirectory = errors.New("refused: contains the current working directory")
 
 type DependencyDirectory struct {
 	Path          string
@@ -41,7 +42,6 @@ type DependencyDirectory struct {
 
 func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 	var foundDirectories []DependencyDirectory
-
 	walkError := filepath.WalkDir(rootPath, func(currentPath string, entry fs.DirEntry, accessError error) error {
 		if accessError != nil {
 			if currentPath == rootPath {
@@ -61,6 +61,7 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 
 		if knownDependencyDirectories[entry.Name()] {
 			relativePath, _ := filepath.Rel(rootPath, currentPath)
+
 			foundDirectories = append(foundDirectories, DependencyDirectory{
 				Path:          currentPath,
 				RelativePath:  relativePath,
@@ -78,7 +79,6 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 	}
 
 	var waitGroup sync.WaitGroup
-
 	semaphore := make(chan struct{}, runtime.NumCPU())
 
 	for directoryIndex := range foundDirectories {
@@ -102,7 +102,6 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 
 func calculateDirectorySize(directoryPath string) int64 {
 	var totalSize int64
-
 	seenInodes := make(map[[2]uint64]bool)
 
 	_ = filepath.WalkDir(directoryPath, func(_ string, entry fs.DirEntry, walkError error) error {
@@ -135,45 +134,37 @@ func calculateDirectorySize(directoryPath string) int64 {
 }
 
 type deletionFailure struct {
-	Path  string
-	Error error
+	path  string
+	cause error
 }
 
-func deleteDependencies(dependencies []DependencyDirectory, selected map[int]bool) (int64, int, []deletionFailure) {
-	var freedBytes int64
-	var deletedCount int
-	var failures []deletionFailure
+type deletionResult struct {
+	freedBytes   int64
+	deletedCount int
+	failures     []deletionFailure
+}
 
-	currentDirectory, _ := os.Getwd()
+func deleteDependencies(dependencies []DependencyDirectory, workingDirectory string) deletionResult {
+	var result deletionResult
 
-	for dependencyIndex, dependency := range dependencies {
-		if !selected[dependencyIndex] {
-			continue
-		}
-
-		if currentDirectory != "" && pathContains(dependency.Path, currentDirectory) {
-			failures = append(failures, deletionFailure{
-				Path:  dependency.Path,
-				Error: errors.New("refused: contains the current working directory"),
-			})
+	for _, dependency := range dependencies {
+		if pathContains(dependency.Path, workingDirectory) {
+			result.failures = append(result.failures, deletionFailure{dependency.Path, errContainsWorkingDirectory})
 
 			continue
 		}
 
-		removeError := os.RemoveAll(dependency.Path)
-
-		if removeError != nil {
-			failures = append(failures, deletionFailure{Path: dependency.Path, Error: removeError})
+		if removeError := os.RemoveAll(dependency.Path); removeError != nil {
+			result.failures = append(result.failures, deletionFailure{dependency.Path, removeError})
 
 			continue
 		}
 
-		freedBytes += dependency.SizeBytes
-
-		deletedCount++
+		result.freedBytes += dependency.SizeBytes
+		result.deletedCount++
 	}
 
-	return freedBytes, deletedCount, failures
+	return result
 }
 
 func pathContains(outerPath, innerPath string) bool {
