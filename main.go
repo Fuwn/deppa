@@ -1,13 +1,27 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"os"
 	"path/filepath"
 )
 
+const usageExitCode = 2
+
 func main() {
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: deppa [path]")
+	}
+
+	flag.Parse()
+
+	if flag.NArg() > 1 {
+		flag.Usage()
+		os.Exit(usageExitCode)
+	}
+
 	rootPath, pathError := resolveRootPath()
 
 	if pathError != nil {
@@ -52,8 +66,8 @@ func main() {
 }
 
 func resolveRootPath() (string, error) {
-	if len(os.Args) > 1 {
-		return filepath.Abs(os.Args[1])
+	if flag.NArg() > 0 {
+		return filepath.Abs(flag.Arg(0))
 	}
 
 	return os.Getwd()
