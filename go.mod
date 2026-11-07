@@ -1,6 +1,6 @@
 module github.com/Fuwn/deppa
 
-go 1.25.6
+go 1.25.0
 
 require (
 	github.com/charmbracelet/bubbles v0.21.1
