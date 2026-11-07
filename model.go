@@ -47,26 +47,22 @@ var (
 )
 
 const (
-	cursorColumnWidth   = 2
-	checkboxColumnWidth = 3
-	sizeColumnWidth     = 9
-	typeColumnWidth     = 14
-	rowGapWidth         = 3
-	rowPrefixWidth      = cursorColumnWidth + checkboxColumnWidth + sizeColumnWidth + typeColumnWidth + rowGapWidth
+	cursorColumnWidth             = 2
+	checkboxColumnWidth           = 3
+	sizeColumnWidth               = 9
+	typeColumnWidth               = 14
+	rowGapWidth                   = 3
+	rowPrefixWidth                = cursorColumnWidth + checkboxColumnWidth + sizeColumnWidth + typeColumnWidth + rowGapWidth
+	browsingHeaderAndFooterHeight = 5
 )
 
 func initialModel(rootPath, workingDirectory string) applicationModel {
-	loadingSpinner := spinner.New()
-
-	loadingSpinner.Spinner = spinner.Dot
-	loadingSpinner.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
-
 	return applicationModel{
 		phase:            phaseScanning,
 		rootPath:         rootPath,
 		workingDirectory: workingDirectory,
 		selected:         make(map[int]struct{}),
-		loadingSpinner:   loadingSpinner,
+		loadingSpinner:   spinner.New(spinner.WithSpinner(spinner.Dot), spinner.WithStyle(accentStyle)),
 	}
 }
 
@@ -233,19 +229,14 @@ func (model applicationModel) viewBrowsing() string {
 	builder.WriteString(dimStyle.Render(fmt.Sprintf(" — %d directories found", len(model.dependencies))))
 	builder.WriteString("\n\n")
 
-	visibleHeight := model.terminalHeight - 6
+	visibleRowCount := len(model.dependencies)
 
-	if visibleHeight < 1 {
-		visibleHeight = 10
+	if model.terminalHeight > 0 {
+		visibleRowCount = max(model.terminalHeight-browsingHeaderAndFooterHeight, 1)
 	}
 
-	startIndex := 0
-
-	if model.cursorPosition >= startIndex+visibleHeight {
-		startIndex = model.cursorPosition - visibleHeight + 1
-	}
-
-	endIndex := min(startIndex+visibleHeight, len(model.dependencies))
+	startIndex := max(model.cursorPosition-visibleRowCount+1, 0)
+	endIndex := min(startIndex+visibleRowCount, len(model.dependencies))
 
 	for displayIndex := startIndex; displayIndex < endIndex; displayIndex++ {
 		dependency := model.dependencies[displayIndex]
@@ -265,14 +256,15 @@ func (model applicationModel) viewBrowsing() string {
 		formattedType := typeStyle.Render(fmt.Sprintf("%-*s", typeColumnWidth, filepath.Base(dependency.path)))
 		displayPath := dependency.relativePath
 
-		if availableWidth := model.terminalWidth - rowPrefixWidth; model.terminalWidth > 0 && availableWidth > 0 {
+		if availableWidth := model.terminalWidth - rowPrefixWidth; availableWidth > 0 {
 			displayPath = ansi.Truncate(displayPath, availableWidth, "…")
 		}
 
-		builder.WriteString(fmt.Sprintf(
+		fmt.Fprintf(
+			&builder,
 			"%s%s %s %s %s\n",
 			cursor, checkbox, formattedSize, formattedType, dimStyle.Render(displayPath),
-		))
+		)
 	}
 
 	builder.WriteString(dimStyle.Render(fmt.Sprintf(
