@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -33,15 +35,26 @@ var ignoredDirectories = map[string]bool{
 }
 var errContainsWorkingDirectory = errors.New("refused: contains the current working directory")
 
-type DependencyDirectory struct {
-	Path          string
-	RelativePath  string
-	SizeBytes     int64
-	DirectoryType string
+type dependencyDirectory struct {
+	path         string
+	relativePath string
+	sizeBytes    int64
 }
 
-func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
-	var foundDirectories []DependencyDirectory
+type deletionFailure struct {
+	path  string
+	cause error
+}
+
+type deletionResult struct {
+	freedBytes   int64
+	deletedCount int
+	failures     []deletionFailure
+}
+
+// scanForDependencies returns the dependency directories below rootPath, largest first.
+func scanForDependencies(rootPath string) ([]dependencyDirectory, error) {
+	var dependencies []dependencyDirectory
 	walkError := filepath.WalkDir(rootPath, func(currentPath string, entry fs.DirEntry, accessError error) error {
 		if accessError != nil {
 			if currentPath == rootPath {
@@ -62,11 +75,7 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 		if knownDependencyDirectories[entry.Name()] {
 			relativePath, _ := filepath.Rel(rootPath, currentPath)
 
-			foundDirectories = append(foundDirectories, DependencyDirectory{
-				Path:          currentPath,
-				RelativePath:  relativePath,
-				DirectoryType: entry.Name(),
-			})
+			dependencies = append(dependencies, dependencyDirectory{path: currentPath, relativePath: relativePath})
 
 			return filepath.SkipDir
 		}
@@ -78,26 +87,25 @@ func scanForDependencies(rootPath string) ([]DependencyDirectory, error) {
 		return nil, walkError
 	}
 
-	var waitGroup sync.WaitGroup
-	semaphore := make(chan struct{}, runtime.NumCPU())
+	var sizing sync.WaitGroup
+	sizingSlots := make(chan struct{}, runtime.NumCPU())
 
-	for directoryIndex := range foundDirectories {
-		waitGroup.Add(1)
+	for dependencyIndex := range dependencies {
+		sizing.Go(func() {
+			sizingSlots <- struct{}{}
 
-		go func(targetIndex int) {
-			defer waitGroup.Done()
+			dependencies[dependencyIndex].sizeBytes = calculateDirectorySize(dependencies[dependencyIndex].path)
 
-			semaphore <- struct{}{}
-
-			defer func() { <-semaphore }()
-
-			foundDirectories[targetIndex].SizeBytes = calculateDirectorySize(foundDirectories[targetIndex].Path)
-		}(directoryIndex)
+			<-sizingSlots
+		})
 	}
 
-	waitGroup.Wait()
+	sizing.Wait()
+	slices.SortFunc(dependencies, func(first, second dependencyDirectory) int {
+		return cmp.Compare(second.sizeBytes, first.sizeBytes)
+	})
 
-	return foundDirectories, nil
+	return dependencies, nil
 }
 
 func calculateDirectorySize(directoryPath string) int64 {
@@ -133,34 +141,23 @@ func calculateDirectorySize(directoryPath string) int64 {
 	return totalSize
 }
 
-type deletionFailure struct {
-	path  string
-	cause error
-}
-
-type deletionResult struct {
-	freedBytes   int64
-	deletedCount int
-	failures     []deletionFailure
-}
-
-func deleteDependencies(dependencies []DependencyDirectory, workingDirectory string) deletionResult {
+func deleteDependencies(dependencies []dependencyDirectory, workingDirectory string) deletionResult {
 	var result deletionResult
 
 	for _, dependency := range dependencies {
-		if pathContains(dependency.Path, workingDirectory) {
-			result.failures = append(result.failures, deletionFailure{dependency.Path, errContainsWorkingDirectory})
+		if pathContains(dependency.path, workingDirectory) {
+			result.failures = append(result.failures, deletionFailure{dependency.path, errContainsWorkingDirectory})
 
 			continue
 		}
 
-		if removeError := os.RemoveAll(dependency.Path); removeError != nil {
-			result.failures = append(result.failures, deletionFailure{dependency.Path, removeError})
+		if removeError := os.RemoveAll(dependency.path); removeError != nil {
+			result.failures = append(result.failures, deletionFailure{dependency.path, removeError})
 
 			continue
 		}
 
-		result.freedBytes += dependency.SizeBytes
+		result.freedBytes += dependency.sizeBytes
 		result.deletedCount++
 	}
 

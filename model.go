@@ -6,7 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"sort"
+	"path/filepath"
 	"strings"
 )
 
@@ -21,7 +21,7 @@ const (
 )
 
 type scanCompleteMessage struct {
-	dependencies []DependencyDirectory
+	dependencies []dependencyDirectory
 	scanError    error
 }
 
@@ -29,7 +29,7 @@ type applicationModel struct {
 	phase            applicationPhase
 	rootPath         string
 	workingDirectory string
-	dependencies     []DependencyDirectory
+	dependencies     []dependencyDirectory
 	selected         map[int]struct{}
 	cursorPosition   int
 	loadingSpinner   spinner.Model
@@ -82,7 +82,7 @@ func startScan(rootPath string) tea.Cmd {
 	}
 }
 
-func startDeletion(dependencies []DependencyDirectory, workingDirectory string) tea.Cmd {
+func startDeletion(dependencies []dependencyDirectory, workingDirectory string) tea.Cmd {
 	return func() tea.Msg {
 		return deleteDependencies(dependencies, workingDirectory)
 	}
@@ -102,10 +102,6 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 		return model, spinnerCommand
 	case scanCompleteMessage:
-		sort.Slice(typedMessage.dependencies, func(firstIndex, secondIndex int) bool {
-			return typedMessage.dependencies[firstIndex].SizeBytes > typedMessage.dependencies[secondIndex].SizeBytes
-		})
-
 		model.dependencies = typedMessage.dependencies
 		model.scanError = typedMessage.scanError
 
@@ -191,8 +187,8 @@ func (model applicationModel) isSelected(dependencyIndex int) bool {
 	return isSelected
 }
 
-func (model applicationModel) selectedDependencies() []DependencyDirectory {
-	var selectedDependencies []DependencyDirectory
+func (model applicationModel) selectedDependencies() []dependencyDirectory {
+	var selectedDependencies []dependencyDirectory
 
 	for dependencyIndex, dependency := range model.dependencies {
 		if model.isSelected(dependencyIndex) {
@@ -207,7 +203,7 @@ func (model applicationModel) selectedSize() int64 {
 	var totalSize int64
 
 	for dependencyIndex := range model.selected {
-		totalSize += model.dependencies[dependencyIndex].SizeBytes
+		totalSize += model.dependencies[dependencyIndex].sizeBytes
 	}
 
 	return totalSize
@@ -265,9 +261,9 @@ func (model applicationModel) viewBrowsing() string {
 			checkbox = accentStyle.Render("[x]")
 		}
 
-		formattedSize := sizeStyle.Render(fmt.Sprintf("%*s", sizeColumnWidth, formatBytes(dependency.SizeBytes)))
-		formattedType := typeStyle.Render(fmt.Sprintf("%-*s", typeColumnWidth, dependency.DirectoryType))
-		displayPath := dependency.RelativePath
+		formattedSize := sizeStyle.Render(fmt.Sprintf("%*s", sizeColumnWidth, formatBytes(dependency.sizeBytes)))
+		formattedType := typeStyle.Render(fmt.Sprintf("%-*s", typeColumnWidth, filepath.Base(dependency.path)))
+		displayPath := dependency.relativePath
 
 		if availableWidth := model.terminalWidth - rowPrefixWidth; model.terminalWidth > 0 && availableWidth > 0 {
 			displayPath = ansi.Truncate(displayPath, availableWidth, "…")
