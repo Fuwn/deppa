@@ -229,6 +229,7 @@ func (model applicationModel) selectedSize() int64 {
 	return totalSize
 }
 
+// View renders nothing once the work is done because the alternate screen is discarded on exit; main reports the outcome instead.
 func (model applicationModel) View() string {
 	switch model.phase {
 	case phaseScanning:
@@ -239,8 +240,6 @@ func (model applicationModel) View() string {
 		return model.viewConfirm()
 	case phaseDeleting:
 		return fmt.Sprintf("\n  %s deleting selected directories\n", model.loadingSpinner.View())
-	case phaseDone:
-		return model.viewDone()
 	}
 
 	return ""
@@ -320,24 +319,6 @@ func (model applicationModel) viewConfirm() string {
 		accentStyle.Render(formatBytes(model.selectedSize())),
 		dimStyle.Render("y confirm • any other key cancel"),
 	)
-}
-
-func (model applicationModel) viewDone() string {
-	if model.scanError != nil {
-		return fmt.Sprintf("\n  error: %s\n", model.scanError)
-	}
-
-	if len(model.dependencies) == 0 {
-		return "\n  no dependency directories found\n"
-	}
-
-	summary := fmt.Sprintf("deleted %d directories, freed %s", model.deletedCount, formatBytes(model.freedBytes))
-
-	if len(model.failures) > 0 {
-		summary += fmt.Sprintf(" (%d failed)", len(model.failures))
-	}
-
-	return fmt.Sprintf("\n  %s\n", summary)
 }
 
 func formatBytes(bytes int64) string {

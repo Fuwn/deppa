@@ -31,6 +31,12 @@ func main() {
 			os.Exit(1)
 		}
 
+		if model.phase == phaseDone && len(model.dependencies) == 0 {
+			fmt.Println("no dependency directories found")
+
+			return
+		}
+
 		if model.deletedCount > 0 {
 			fmt.Printf("deleted %d directories, freed %s\n", model.deletedCount, formatBytes(model.freedBytes))
 		}
