@@ -133,7 +133,7 @@ func calculateDirectorySize(directoryPath string) int64 {
 			seenInodes[inodeKey] = true
 		}
 
-		totalSize += fileInformation.Size()
+		totalSize += allocatedBytes(fileInformation)
 
 		return nil
 	})
