@@ -64,7 +64,7 @@ func scanForDependencies(rootPath string) ([]dependencyDirectory, error) {
 			return filepath.SkipDir
 		}
 
-		if !entry.IsDir() {
+		if !entry.IsDir() || currentPath == rootPath {
 			return nil
 		}
 
