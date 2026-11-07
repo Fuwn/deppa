@@ -1,7 +1,9 @@
 package main
 
 import (
+	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
+	"path/filepath"
 	"testing"
 )
 
@@ -24,6 +26,8 @@ var (
 	keyA     = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")}
 	keySpace = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")}
 	keyCtrlC = tea.KeyMsg{Type: tea.KeyCtrlC}
+	keyEnter = tea.KeyMsg{Type: tea.KeyEnter}
+	keyY     = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}
 )
 
 func TestToggleAll(t *testing.T) {
@@ -51,6 +55,36 @@ func TestCtrlCIsIgnoredWhileDeleting(t *testing.T) {
 	if _, command := pressKey(model, keyCtrlC); command != nil {
 		t.Error("ctrl+c produced a command while deleting")
 	}
+}
+
+func TestSpinnerStopsTickingWhileBrowsing(t *testing.T) {
+	model := browsingModel(1)
+
+	if _, command := model.Update(model.loadingSpinner.Tick()); command != nil {
+		t.Error("spinner scheduled another tick while browsing")
+	}
+}
+
+func TestSpinnerResumesWhenDeletionStarts(t *testing.T) {
+	model := browsingModel(1)
+
+	model.dependencies[0].path = filepath.Join(t.TempDir(), "node_modules")
+	model, _ = pressKey(model, keySpace)
+	model, _ = pressKey(model, keyEnter)
+	_, command := pressKey(model, keyY)
+	batch, isBatch := command().(tea.BatchMsg)
+
+	if !isBatch {
+		t.Fatal("confirming deletion did not batch its commands")
+	}
+
+	for _, batchedCommand := range batch {
+		if _, isTick := batchedCommand().(spinner.TickMsg); isTick {
+			return
+		}
+	}
+
+	t.Error("confirming deletion did not restart the spinner")
 }
 
 func TestFormatBytes(t *testing.T) {

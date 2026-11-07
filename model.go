@@ -92,6 +92,11 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.terminalWidth = typedMessage.Width
 		model.terminalHeight = typedMessage.Height
 	case spinner.TickMsg:
+		// Dropping the tick stops the spinner's self-scheduling loop, so the idle phases stop redrawing.
+		if !model.showsSpinner() {
+			return model, nil
+		}
+
 		var spinnerCommand tea.Cmd
 
 		model.loadingSpinner, spinnerCommand = model.loadingSpinner.Update(message)
@@ -169,12 +174,16 @@ func (model applicationModel) handleConfirmKey(keyMessage tea.KeyMsg) (tea.Model
 	if keyMessage.String() == "y" || keyMessage.String() == "Y" {
 		model.phase = phaseDeleting
 
-		return model, startDeletion(model.selectedDependencies(), model.workingDirectory)
+		return model, tea.Batch(model.loadingSpinner.Tick, startDeletion(model.selectedDependencies(), model.workingDirectory))
 	}
 
 	model.phase = phaseBrowsing
 
 	return model, nil
+}
+
+func (model applicationModel) showsSpinner() bool {
+	return model.phase == phaseScanning || model.phase == phaseDeleting
 }
 
 func (model applicationModel) isSelected(dependencyIndex int) bool {
