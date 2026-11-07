@@ -145,6 +145,11 @@ func (model applicationModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (model applicationModel) handleKeyPress(keyMessage tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Quitting now would kill the deletion partway through and lose its report, so wait for it to finish.
+	if model.phase == phaseDeleting {
+		return model, nil
+	}
+
 	if keyMessage.String() == "ctrl+c" {
 		return model, tea.Quit
 	}
