@@ -12,33 +12,20 @@ import (
 	"sync"
 )
 
-var knownDependencyDirectories = map[string]bool{
-	"node_modules": true,
-	"target":       true,
-	".next":        true,
-	".nuxt":        true,
-	"__pycache__":  true,
-	".venv":        true,
-	"venv":         true,
-	".gradle":      true,
-	"Pods":         true,
-	".zig-cache":   true,
-	"zig-cache":    true,
-	"zig-out":      true,
-	"_build":       true,
-	".dart_tool":   true,
-}
-var ignoredDirectories = map[string]bool{
-	".git": true,
-	".hg":  true,
-	".svn": true,
-}
-var errContainsWorkingDirectory = errors.New("refused: contains the current working directory")
+var (
+	knownDependencyDirectories = []string{
+		"node_modules", "target", ".next", ".nuxt", "__pycache__", ".venv", "venv",
+		".gradle", "Pods", ".zig-cache", "zig-cache", "zig-out", "_build", ".dart_tool",
+	}
+	ignoredDirectories          = []string{".git", ".hg", ".svn"}
+	errContainsWorkingDirectory = errors.New("refused: contains the current working directory")
+)
 
 type dependencyDirectory struct {
 	path         string
 	relativePath string
 	sizeBytes    int64
+	selected     bool
 }
 
 type deletionFailure struct {
@@ -52,35 +39,27 @@ type deletionResult struct {
 	failures     []deletionFailure
 }
 
-// scanForDependencies returns the dependency directories below rootPath, largest first.
 func scanForDependencies(rootPath string) ([]dependencyDirectory, error) {
 	var dependencies []dependencyDirectory
 	walkError := filepath.WalkDir(rootPath, func(currentPath string, entry fs.DirEntry, accessError error) error {
-		if accessError != nil {
-			if currentPath == rootPath {
-				return accessError
-			}
-
+		switch {
+		case accessError != nil && currentPath == rootPath:
+			return accessError
+		case accessError != nil:
 			return filepath.SkipDir
-		}
-
-		if !entry.IsDir() || currentPath == rootPath {
+		case !entry.IsDir() || currentPath == rootPath:
 			return nil
-		}
-
-		if ignoredDirectories[entry.Name()] {
+		case slices.Contains(ignoredDirectories, entry.Name()):
 			return filepath.SkipDir
-		}
-
-		if knownDependencyDirectories[entry.Name()] {
+		case slices.Contains(knownDependencyDirectories, entry.Name()):
 			relativePath, _ := filepath.Rel(rootPath, currentPath)
 
 			dependencies = append(dependencies, dependencyDirectory{path: currentPath, relativePath: relativePath})
 
 			return filepath.SkipDir
+		default:
+			return nil
 		}
-
-		return nil
 	})
 
 	if walkError != nil {
@@ -90,11 +69,11 @@ func scanForDependencies(rootPath string) ([]dependencyDirectory, error) {
 	var sizing sync.WaitGroup
 	sizingSlots := make(chan struct{}, runtime.NumCPU())
 
-	for dependencyIndex := range dependencies {
+	for index := range dependencies {
 		sizing.Go(func() {
 			sizingSlots <- struct{}{}
 
-			dependencies[dependencyIndex].sizeBytes = calculateDirectorySize(dependencies[dependencyIndex].path)
+			dependencies[index].sizeBytes = calculateDirectorySize(dependencies[index].path)
 
 			<-sizingSlots
 		})
@@ -117,23 +96,17 @@ func calculateDirectorySize(directoryPath string) int64 {
 			return nil
 		}
 
-		fileInformation, informationError := entry.Info()
+		if fileInformation, informationError := entry.Info(); informationError == nil {
+			bytes, inodeKey, isHardLinked := fileDiskUsage(fileInformation)
 
-		if informationError != nil {
-			return nil
-		}
+			if !isHardLinked || !seenInodes[inodeKey] {
+				if isHardLinked {
+					seenInodes[inodeKey] = true
+				}
 
-		if deviceID, inodeNumber, isHardLinked := fileIdentity(fileInformation); isHardLinked {
-			inodeKey := [2]uint64{deviceID, inodeNumber}
-
-			if seenInodes[inodeKey] {
-				return nil
+				totalSize += bytes
 			}
-
-			seenInodes[inodeKey] = true
 		}
-
-		totalSize += allocatedBytes(fileInformation)
 
 		return nil
 	})
@@ -147,18 +120,12 @@ func deleteDependencies(dependencies []dependencyDirectory, workingDirectory str
 	for _, dependency := range dependencies {
 		if pathContains(dependency.path, workingDirectory) {
 			result.failures = append(result.failures, deletionFailure{dependency.path, errContainsWorkingDirectory})
-
-			continue
-		}
-
-		if removeError := os.RemoveAll(dependency.path); removeError != nil {
+		} else if removeError := os.RemoveAll(dependency.path); removeError != nil {
 			result.failures = append(result.failures, deletionFailure{dependency.path, removeError})
-
-			continue
+		} else {
+			result.freedBytes += dependency.sizeBytes
+			result.deletedCount++
 		}
-
-		result.freedBytes += dependency.sizeBytes
-		result.deletedCount++
 	}
 
 	return result
@@ -167,10 +134,6 @@ func deleteDependencies(dependencies []dependencyDirectory, workingDirectory str
 func pathContains(outerPath, innerPath string) bool {
 	relativePath, relativeError := filepath.Rel(outerPath, innerPath)
 
-	if relativeError != nil {
-		return false
-	}
-
-	return relativePath == "." ||
-		(relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator)))
+	return relativeError == nil &&
+		(relativePath == "." || (relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(filepath.Separator))))
 }
